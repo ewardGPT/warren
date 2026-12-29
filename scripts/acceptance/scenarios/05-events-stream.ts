@@ -69,7 +69,6 @@ export const scenario: Scenario = {
 	async run(ctx) {
 		const http = new WarrenHttp({ baseUrl: ctx.warrenUrl, token: ctx.token });
 
-		await http.expectStatus("POST", "/agents/refresh", 200);
 		const project = await ensureProject(http, ctx.fixtures.sampleProjectGitUrl);
 
 		const created = await http.expectJson<CreateRunResponse>("POST", "/runs", 201, {

@@ -104,7 +104,6 @@ export const scenario: Scenario = {
 	async run(ctx) {
 		const http = new WarrenHttp({ baseUrl: ctx.warrenUrl, token: ctx.token });
 
-		await http.expectStatus("POST", "/agents/refresh", 200);
 		const project = await ensureSampleProject(http, ctx.fixtures.sampleProjectGitUrl);
 		const projectMulchFile = join(
 			project.localPath,

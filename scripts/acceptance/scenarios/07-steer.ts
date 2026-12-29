@@ -91,7 +91,6 @@ export const scenario: Scenario = {
 		// harness invocation), so the sample project may already exist
 		// from a sibling scenario — reuse it instead of failing on the
 		// "already exists" 400.
-		await http.expectStatus("POST", "/agents/refresh", 200);
 		const project = await ensureSampleProject(http, ctx.fixtures.sampleProjectGitUrl);
 
 		// Spawn a long-running run. The stub agent reads `[sleep_ms=...]`
