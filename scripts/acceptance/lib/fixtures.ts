@@ -120,12 +120,15 @@ export async function buildFixtures(roots: FixtureRoots): Promise<BuiltFixtures>
  * burrow-with-stub wrapper registered). `source: "builtin"` lets
  * seedBuiltinAgents upsert on drift across reboots.
  */
-async function buildSeedAgentsFile(path: string): Promise<void> {
+export async function writeStubSeedAgentsFile(
+	path: string,
+	opts?: { readonly systemSection?: string },
+): Promise<void> {
 	const stubAgent = {
 		name: STUB_AGENT_NAME,
 		version: 1,
 		sections: {
-			system: STUB_SYSTEM_SECTION,
+			system: opts?.systemSection ?? STUB_SYSTEM_SECTION,
 			burrow_config: STUB_BURROW_CONFIG_SECTION,
 		},
 		resolvedFrom: ["acceptance:stub-shell"],
@@ -137,6 +140,10 @@ async function buildSeedAgentsFile(path: string): Promise<void> {
 		},
 	};
 	await writeFile(path, `${JSON.stringify([stubAgent], null, 2)}\n`);
+}
+
+async function buildSeedAgentsFile(path: string): Promise<void> {
+	await writeStubSeedAgentsFile(path);
 }
 
 // The stub agent's two sections, shared between the canopy fixture

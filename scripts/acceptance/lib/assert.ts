@@ -43,6 +43,8 @@ export interface ScenarioCtx {
 		 * Empty in container mode.
 		 */
 		readonly gitConfigPath: string;
+		/** WARREN_SEED_AGENTS_FILE path — rewrite + warren restart re-seeds stub-shell. */
+		readonly seedAgentsFilePath: string;
 	};
 	readonly logger: ScenarioLogger;
 	readonly tmp: string;

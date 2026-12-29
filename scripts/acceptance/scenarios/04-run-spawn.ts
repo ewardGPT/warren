@@ -14,21 +14,20 @@
  *
  * Verifying the freeze:
  *
- *   1. Spawn r1 against the canopy-cached stub agent. Capture
+ *   1. Spawn r1 against the boot-seeded stub agent. Capture
  *      r1.renderedAgentJson off the 201 body.
- *   2. Mutate the canopy fixture (`cn update <name> --section system
- *      --body "<drift>"` + `cn sync`) and POST /agents/refresh so the
- *      agents row picks up the new envelope.
+ *   2. Rewrite WARREN_SEED_AGENTS_FILE with a drifted system section and
+ *      restart warren so the agents row picks up the new envelope
+ *      (builtins-only registry; canopy refresh is gone — warren-dc19).
  *   3. GET /runs/:r1 — r1.renderedAgentJson is unchanged from step 1.
- *      (Bridge events flow into events table, not runs row.)
- *   4. Spawn r2 — its frozen JSON reflects the post-refresh envelope,
- *      proving the freeze is per-run, not per-agent.
+ *   4. Spawn r2 — its frozen JSON reflects the post-reseed envelope.
  *
  * Cancels both runs at the end so teardown doesn't trip over a live
  * burrow workspace.
  */
 
 import { AcceptanceError, assertEqual, assertTrue, type Scenario } from "../lib/assert.ts";
+import { writeStubSeedAgentsFile } from "../lib/fixtures.ts";
 import { WarrenHttp } from "../lib/http.ts";
 
 interface ProjectRow {
@@ -82,10 +81,7 @@ export const scenario: Scenario = {
 	async run(ctx) {
 		const http = new WarrenHttp({ baseUrl: ctx.warrenUrl, token: ctx.token });
 
-		// Pre-reqs: register agents and add the project. Each scenario
-		// boots its own warren+burrow, so we can't rely on scenario 02/03
-		// having seeded these.
-		await http.expectStatus("POST", "/agents/refresh", 200);
+		// stub-shell is registered at boot via WARREN_SEED_AGENTS_FILE (warren-e376).
 		const project = await http.expectJson<ProjectRow>("POST", "/projects", 201, {
 			body: { gitUrl: ctx.fixtures.sampleProjectGitUrl },
 		});
@@ -187,33 +183,17 @@ export const scenario: Scenario = {
 			"GET /runs/:id sections.system matches POST response",
 		);
 
-		// 2. Mutate the canopy fixture: change stub-shell's system body,
-		// commit, then POST /agents/refresh so warren picks it up.
+		// 2. Drift the seed-agents file and restart warren to upsert the agents row.
 		const driftBody = `${systemBefore}\n[scenario-04 drift marker — must NOT appear on r1]`;
-		await runIn(ctx.fixtures.canopyRepoPath, [
-			"cn",
-			"update",
-			ctx.fixtures.stubAgentName,
-			"--section",
-			"system",
-			"--body",
-			driftBody,
-		]);
-		// `cn sync` stages and commits the .canopy/ dirty state. Fall back
-		// to a plain git commit if cn sync isn't available in this build.
-		try {
-			await runIn(ctx.fixtures.canopyRepoPath, ["cn", "sync"]);
-		} catch {
-			await runIn(ctx.fixtures.canopyRepoPath, ["git", "add", "."]);
-			await runIn(ctx.fixtures.canopyRepoPath, [
-				"git",
-				"commit",
-				"-m",
-				"scenario-04: drift the stub agent system body",
-			]);
+		await writeStubSeedAgentsFile(ctx.fixtures.seedAgentsFilePath, {
+			systemSection: driftBody,
+		});
+		if (ctx.lifecycle === undefined) {
+			throw new AcceptanceError("scenario 04 requires in-proc lifecycle (kill/restart warren)");
 		}
+		await ctx.lifecycle.killWarren();
+		await ctx.lifecycle.restartWarren();
 
-		await http.expectStatus("POST", "/agents/refresh", 200);
 		const agentAfter = await http.expectJson<AgentRow>(
 			"GET",
 			`/agents/${encodeURIComponent(ctx.fixtures.stubAgentName)}`,
@@ -222,7 +202,7 @@ export const scenario: Scenario = {
 		assertEqual(
 			agentAfter.renderedJson.sections.system,
 			driftBody,
-			"agents row.renderedJson.sections.system reflects post-refresh canopy fixture",
+			"agents row.renderedJson.sections.system reflects post-reseed stub definition",
 		);
 
 		// 3. r1's frozen JSON is unchanged.
@@ -234,11 +214,11 @@ export const scenario: Scenario = {
 		assertEqual(
 			r1AfterDrift.renderedAgentJson.sections.system,
 			systemBefore,
-			"GET /runs/:id after canopy drift — r1.renderedAgentJson must remain frozen at spawn-time value",
+			"GET /runs/:id after agent drift — r1.renderedAgentJson must remain frozen at spawn-time value",
 		);
 		if (r1AfterDrift.renderedAgentJson.sections.system === driftBody) {
 			throw new AcceptanceError(
-				"r1.renderedAgentJson was re-read after canopy drift — spawn-time freeze contract violated",
+				"r1.renderedAgentJson was re-read after agent drift — spawn-time freeze contract violated",
 			);
 		}
 
@@ -256,7 +236,7 @@ export const scenario: Scenario = {
 		assertEqual(
 			r2.renderedAgentJson.sections.system,
 			driftBody,
-			"r2.renderedAgentJson reflects the post-refresh envelope",
+			"r2.renderedAgentJson reflects the post-reseed envelope",
 		);
 
 		// Negative paths — POST /runs validates at the wire.
@@ -280,31 +260,3 @@ export const scenario: Scenario = {
 		}
 	},
 };
-
-async function runIn(cwd: string, cmd: readonly string[]): Promise<void> {
-	const proc = Bun.spawn({
-		cmd: [...cmd],
-		cwd,
-		env: {
-			PATH: process.env.PATH ?? "",
-			HOME: process.env.HOME ?? "/tmp",
-			GIT_AUTHOR_NAME: "Warren Acceptance",
-			GIT_AUTHOR_EMAIL: "acceptance@warren.invalid",
-			GIT_COMMITTER_NAME: "Warren Acceptance",
-			GIT_COMMITTER_EMAIL: "acceptance@warren.invalid",
-		},
-		stdin: "ignore",
-		stdout: "pipe",
-		stderr: "pipe",
-	});
-	const [stdout, stderr, exitCode] = await Promise.all([
-		new Response(proc.stdout).text(),
-		new Response(proc.stderr).text(),
-		proc.exited,
-	]);
-	if ((exitCode ?? 0) !== 0) {
-		throw new AcceptanceError(
-			`fixture command failed (${cmd.join(" ")} in ${cwd}): exit ${exitCode}\nstdout: ${stdout}\nstderr: ${stderr}`,
-		);
-	}
-}

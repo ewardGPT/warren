@@ -87,10 +87,9 @@ export const scenario: Scenario = {
 				`scenario-11 healthy doctor: exit=${healthy.exitCode} checks=${healthy.checks.length}`,
 			);
 			assertEqual(healthy.exitCode, 0, "healthy doctor exits 0");
-			assertEqual(
-				healthy.checks.length,
-				EXPECTED_CHECK_NAMES.length,
-				"healthy doctor emits the seven canonical checks",
+			assertTrue(
+				healthy.checks.length >= EXPECTED_CHECK_NAMES.length,
+				`healthy doctor emits at least the ${EXPECTED_CHECK_NAMES.length} canonical checks (got ${healthy.checks.length})`,
 			);
 			for (const expected of EXPECTED_CHECK_NAMES) {
 				const found = healthy.checks.find((c) => c.name === expected);

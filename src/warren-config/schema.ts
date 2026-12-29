@@ -232,7 +232,8 @@ export type AgentConfig = z.infer<typeof AgentConfigSchema>;
 // operator must stand up a canopy library just to change the runtime
 // field. Validated against the known burrow runtime ids so a typo
 // surfaces at config-load time, not at burrow boot.
-export const KNOWN_RUNTIME_IDS = ["claude-code", "sapling", "pi"] as const;
+/** `stub-shell` is acceptance-harness only; never used in production deploys. */
+export const KNOWN_RUNTIME_IDS = ["claude-code", "sapling", "pi", "stub-shell"] as const;
 export type RuntimeId = (typeof KNOWN_RUNTIME_IDS)[number];
 
 const RuntimeIdSchema = z.enum(KNOWN_RUNTIME_IDS);

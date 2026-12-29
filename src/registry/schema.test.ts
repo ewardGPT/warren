@@ -128,6 +128,17 @@ describe("readRuntimeId", () => {
 		expect(readRuntimeId(INTERACTIVE)).toBe("sapling");
 	});
 
+	test("built-in pi agent keeps the pi burrow runtime id", () => {
+		const piBuiltin: AgentDefinition = {
+			name: "pi",
+			version: 1,
+			sections: { system: "hi" },
+			resolvedFrom: ["builtin:pi"],
+			frontmatter: { source: "builtin", runtime: "pi" },
+		};
+		expect(readRuntimeId(piBuiltin)).toBe("pi");
+	});
+
 	test("config override wins over frontmatter.runtime (warren-b802)", () => {
 		expect(readRuntimeId(INTERACTIVE, "claude-code")).toBe("claude-code");
 	});

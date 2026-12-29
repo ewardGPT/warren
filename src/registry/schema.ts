@@ -270,9 +270,11 @@ export function readRuntimeId(agent: AgentDefinition, configOverride?: string): 
 			: typeof agent.frontmatter.runtime === "string" && agent.frontmatter.runtime.length > 0
 				? agent.frontmatter.runtime
 				: DEFAULT_RUNTIME_ID;
-	// Pi was the former execution runtime. Keep legacy agent definitions
-	// dispatchable, but route them through the supported Sapling/Burrow path.
-	if (configured === "pi" || configured === "pi-chat") return DEFAULT_RUNTIME_ID;
+	// pi-chat and non-builtin agents that still pin runtime=pi route through
+	// sapling; the built-in `pi` agent keeps runtime id `pi` for burrow dispatch.
+	if (configured === "pi-chat" || (configured === "pi" && agent.name !== "pi")) {
+		return DEFAULT_RUNTIME_ID;
+	}
 	if (!(KNOWN_RUNTIME_IDS as readonly string[]).includes(configured)) {
 		throw new ValidationError(
 			`agent "${agent.name}" resolved unknown runtime "${configured}"; expected one of ${KNOWN_RUNTIME_IDS.join(", ")}`,

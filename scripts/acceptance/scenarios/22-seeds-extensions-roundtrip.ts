@@ -4,9 +4,9 @@
  * Acceptance criteria #3, #5, #6 of pl-bb70:
  *   3. After a manual POST /runs with seedId, `sd show <seed> --format json`
  *      shows extensions.{role,trigger:'manual',lastRunId,lastRunAt}.
- *   5. Extension write failure emits a `seeds_extension_write_failed` system
- *      event on the run and does NOT abort the run (verified by injecting a
- *      bogus seedId that `sd update` rejects).
+ *   5. Unknown seedId is rejected at POST /runs before dispatch
+ *      (`seed_not_found`); post-dispatch extension-write failures are
+ *      covered by unit tests (seed-extensions.test.ts).
  *   6. RunDetail/Run API surfaces a seed back-link via runs.seedId.
  *
  * The cron-tick consolidation (#4) is already exercised end-to-end by
@@ -62,16 +62,6 @@ interface RefreshResponse {
 	readonly project: ProjectRow;
 }
 
-interface EventRow {
-	readonly id: number;
-	readonly runId: string;
-	readonly seq: number;
-	readonly ts: string;
-	readonly kind: string;
-	readonly stream: string | null;
-	readonly payload: Record<string, unknown> | null;
-}
-
 const TARGET_SEED_ID = "ah-acceptance-22-target";
 const BOGUS_SEED_ID = "ah-acceptance-22-bogus";
 const SEED_CREATED_AT = "2026-05-08T00:00:00.000Z";
@@ -82,7 +72,7 @@ const TERMINAL_STATES = new Set(["succeeded", "failed", "cancelled"]);
 export const scenario: Scenario = {
 	id: "22",
 	title:
-		"Seeds extensions roundtrip — manual POST /runs stamps {role,trigger,lastRunId,lastRunAt}; bogus seed surfaces seeds_extension_write_failed",
+		"Seeds extensions roundtrip — manual POST /runs stamps {role,trigger,lastRunId,lastRunAt}; bogus seedId rejected (seed_not_found)",
 	// Drives source-repo edits the container harness doesn't bind-mount
 	// (mirrors scenario 14/15 rationale). In-proc only.
 	modes: ["in-proc"],
@@ -185,51 +175,37 @@ export const scenario: Scenario = {
 
 		// ----------------------------------------------------------------
 		// Failure path — POST /runs with a seedId that does NOT exist in
-		// .seeds/issues.jsonl. `sd update` exits non-zero;
-		// writeSeedExtensions swallows the failure, emits a
-		// `seeds_extension_write_failed` system event, and the run still
-		// reaches a terminal state cleanly (no rollback over a logging
-		// failure — see src/runs/spawn/seed-extensions.ts:writeSeedExtensions).
+		// .seeds/issues.jsonl. `resolveSeedDispatch` probes the seed via
+		// `sd show` before dispatch (warren-0fed), so the wire surfaces
+		// `seed_not_found` and no run row is minted. (Extension-write
+		// failures after a successful dispatch remain covered by unit tests
+		// in seed-extensions.test.ts.)
 		// ----------------------------------------------------------------
-		const failing = await http.expectJson<CreateRunResponse>("POST", "/runs", 201, {
+		const bogusRes = await http.request("POST", "/runs", {
 			body: {
 				agent: ctx.fixtures.stubAgentName,
 				project: project.id,
-				prompt: "[sleep_ms=8000] scenario-22 seeds-extensions failure path",
+				prompt: "scenario-22 seeds-extensions failure path",
 				seedId: BOGUS_SEED_ID,
 			},
 		});
 		assertEqual(
-			failing.run.seedId,
-			BOGUS_SEED_ID,
-			"POST /runs (bogus seed): seedId persists on the row regardless of the downstream update outcome",
+			bogusRes.status,
+			500,
+			"POST /runs (bogus seed): reject before dispatch with seed_not_found",
 		);
-		assertTrue(
-			typeof failing.run.burrowRunId === "string" && failing.run.burrowRunId.length > 0,
-			"POST /runs (bogus seed): burrowRunId attached — dispatch succeeded; only the extension write failed",
-		);
-
-		const events = await fetchAllEvents(http, failing.run.id);
-		const failedEvent = events.find(
-			(e) => e.kind === "seeds_extension_write_failed" && e.stream === "system",
-		);
-		if (failedEvent === undefined) {
-			throw new AcceptanceError(
-				`expected a seeds_extension_write_failed system event on run ${failing.run.id}; got kinds: ${summariseKinds(events)}`,
-			);
-		}
-		const payload = failedEvent.payload ?? {};
+		const bogusBody = (await bogusRes.json()) as {
+			error?: { code?: string; message?: string };
+		};
 		assertEqual(
-			payload.seedId,
-			BOGUS_SEED_ID,
-			"seeds_extension_write_failed: payload.seedId echoes the bogus seed id",
+			bogusBody.error?.code,
+			"seed_not_found",
+			"POST /runs (bogus seed): error.code is seed_not_found",
 		);
 		assertTrue(
-			typeof payload.reason === "string" && payload.reason.length > 0,
-			`seeds_extension_write_failed: payload.reason is non-empty; got ${JSON.stringify(payload.reason)}`,
+			(bogusBody.error?.message ?? "").includes(BOGUS_SEED_ID),
+			"POST /runs (bogus seed): error message names the missing seed id",
 		);
-
-		await cancelAndDrain(http, failing.run.id);
 
 		// ----------------------------------------------------------------
 		// Cleanup — restore source state so a re-run starts clean and
@@ -300,22 +276,6 @@ async function requireSeedRow(path: string, id: string): Promise<SeedRowOnDisk> 
 		throw new AcceptanceError(`expected seed row id=${id} in ${path}; file was:\n${body}`);
 	}
 	return found;
-}
-
-async function fetchAllEvents(http: WarrenHttp, runId: string): Promise<EventRow[]> {
-	const events: EventRow[] = [];
-	for await (const row of http.streamNdjson(`/runs/${encodeURIComponent(runId)}/events`)) {
-		events.push(row as EventRow);
-	}
-	return events;
-}
-
-function summariseKinds(events: readonly EventRow[]): string {
-	const counts = new Map<string, number>();
-	for (const e of events) counts.set(e.kind, (counts.get(e.kind) ?? 0) + 1);
-	return Array.from(counts.entries())
-		.map(([k, n]) => `${k}×${n}`)
-		.join(", ");
 }
 
 async function cancelAndDrain(http: WarrenHttp, runId: string): Promise<void> {
